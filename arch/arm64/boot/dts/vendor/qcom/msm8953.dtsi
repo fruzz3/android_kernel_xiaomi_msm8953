@@ -259,7 +259,7 @@
 		compatible = "qcom,msm-gladiator";
 		reg = <0x0b1c0000 0x4000>;
 		reg-names = "gladiator_base";
-		interrupts = <0 22 0>;
+		interrupts = <GIC_SPI 22 IRQ_TYPE_LEVEL_HIGH>;
 	};
 
 	timer {
@@ -1894,7 +1894,7 @@
 			snps,dis_enblslpm_quirk;
 			snps,usb3_lpm_capable;
 			usb-core-id = <0>;
-			maximum-speed = "super-speed";
+			maximum-speed = "high-speed";
 		};
 
 		qcom,usbbam@7104000 {
