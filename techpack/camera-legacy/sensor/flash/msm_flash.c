@@ -15,6 +15,7 @@
 
 #include <linux/module.h>
 #include <linux/of_gpio.h>
+#include <linux/leds-qpnp-flash.h>
 #include "msm_flash.h"
 #include "msm_camera_dt_util.h"
 #include "msm_cci.h"
@@ -719,6 +720,42 @@ static int32_t msm_flash_init_prepare(
 #endif
 }
 
+static int32_t msm_flash_prepare(
+	struct msm_flash_ctrl_t *flash_ctrl)
+{
+	int32_t ret = 0;
+
+	CDBG("%s:%d: State : %d\n",
+		__func__, __LINE__, flash_ctrl->flash_state);
+
+	if (flash_ctrl->switch_trigger == NULL)
+		return 0;
+
+	if (flash_ctrl->flash_state == MSM_CAMERA_FLASH_INIT &&
+		flash_ctrl->is_regulator_enabled == 0) {
+		ret = qpnp_flash_led_prepare(flash_ctrl->switch_trigger,
+				ENABLE_REGULATOR, NULL);
+		if (ret < 0) {
+			pr_err("%s:%d regulator enable failed ret = %d\n",
+				__func__, __LINE__, ret);
+			return ret;
+		}
+		flash_ctrl->is_regulator_enabled = 1;
+	} else if (flash_ctrl->flash_state == MSM_CAMERA_FLASH_RELEASE &&
+		flash_ctrl->is_regulator_enabled) {
+		ret = qpnp_flash_led_prepare(flash_ctrl->switch_trigger,
+				DISABLE_REGULATOR, NULL);
+		if (ret < 0) {
+			pr_err("%s:%d regulator disable failed ret = %d\n",
+				__func__, __LINE__, ret);
+			return ret;
+		}
+		flash_ctrl->is_regulator_enabled = 0;
+	}
+	CDBG("%s:%d:Exit\n", __func__, __LINE__);
+	return ret;
+}
+
 static int32_t msm_flash_low(
 	struct msm_flash_ctrl_t *flash_ctrl,
 	struct msm_flash_cfg_data_t *flash_data)
@@ -792,6 +829,29 @@ static int32_t msm_flash_high(
 	return 0;
 }
 
+static int32_t msm_flash_query_current(
+	struct msm_flash_ctrl_t *flash_ctrl,
+	struct msm_flash_query_data_t *flash_query_data)
+{
+	int32_t ret = -EINVAL;
+	int32_t max_current = -EINVAL;
+
+	if (flash_ctrl->switch_trigger) {
+		ret = qpnp_flash_led_prepare(flash_ctrl->switch_trigger,
+					QUERY_MAX_CURRENT, &max_current);
+		if (ret < 0) {
+			pr_err("%s:%d Query max_avail_curr failed ret = %d\n",
+				__func__, __LINE__, ret);
+			return ret;
+		}
+	}
+
+	flash_query_data->max_avail_curr = max_current;
+	CDBG("%s: %d: max_avail_curr : %d\n", __func__, __LINE__,
+			flash_query_data->max_avail_curr);
+	return 0;
+}
+
 static int32_t msm_flash_release(
 	struct msm_flash_ctrl_t *flash_ctrl)
 {
@@ -822,8 +882,10 @@ static int32_t msm_flash_config(struct msm_flash_ctrl_t *flash_ctrl,
     switch (flash_data->cfg_type) {
     case CFG_FLASH_INIT:
         rc = msm_flash_init_prepare(flash_ctrl, flash_data);
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
         if (is_vince)
             flashlight_brightness_value = 0;
+#endif
         break;
     case CFG_FLASH_RELEASE:
         if (flash_ctrl->flash_state != MSM_CAMERA_FLASH_RELEASE) {
@@ -839,8 +901,10 @@ static int32_t msm_flash_config(struct msm_flash_ctrl_t *flash_ctrl,
             (flash_ctrl->flash_state != MSM_CAMERA_FLASH_OFF)) {
             rc = flash_ctrl->func_tbl->camera_flash_off(
                 flash_ctrl, flash_data);
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
             if (is_vince)
                 flashlight_brightness_value = 0;
+#endif
             if (!rc)
                 flash_ctrl->flash_state = MSM_CAMERA_FLASH_OFF;
         } else {
@@ -853,8 +917,10 @@ static int32_t msm_flash_config(struct msm_flash_ctrl_t *flash_ctrl,
             (flash_ctrl->flash_state == MSM_CAMERA_FLASH_INIT)) {
             rc = flash_ctrl->func_tbl->camera_flash_low(
                 flash_ctrl, flash_data);
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
             if (is_vince)
                 flashlight_brightness_value = 100;
+#endif
             if (!rc)
                 flash_ctrl->flash_state = MSM_CAMERA_FLASH_LOW;
         } else {
@@ -867,8 +933,10 @@ static int32_t msm_flash_config(struct msm_flash_ctrl_t *flash_ctrl,
             (flash_ctrl->flash_state == MSM_CAMERA_FLASH_INIT)) {
             rc = flash_ctrl->func_tbl->camera_flash_high(
                 flash_ctrl, flash_data);
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
             if (is_vince)
                 flashlight_brightness_value = 100;
+#endif
             if (!rc)
                 flash_ctrl->flash_state = MSM_CAMERA_FLASH_HIGH;
         } else {
@@ -883,7 +951,53 @@ static int32_t msm_flash_config(struct msm_flash_ctrl_t *flash_ctrl,
 
 	mutex_unlock(flash_ctrl->flash_mutex);
 
+	if (rc == 0) {
+		rc = msm_flash_prepare(flash_ctrl);
+		if (rc < 0) {
+			pr_err("%s:%d Enable/Disable Regulator failed ret = %d\n",
+				__func__, __LINE__, rc);
+			return rc;
+		}
+	}
+
 	CDBG("Exit %s type %d\n", __func__, flash_data->cfg_type);
+
+	return rc;
+}
+
+static int32_t msm_flash_query_data(struct msm_flash_ctrl_t *flash_ctrl,
+	void *argp)
+{
+	int32_t rc = -EINVAL, i = 0;
+	struct msm_flash_query_data_t *flash_query =
+		(struct msm_flash_query_data_t *) argp;
+
+	CDBG("Enter %s type %d\n", __func__, flash_query->query_type);
+
+	switch (flash_query->query_type) {
+	case FLASH_QUERY_CURRENT:
+		if (flash_ctrl->func_tbl && flash_ctrl->func_tbl->
+				camera_flash_query_current != NULL)
+			rc = flash_ctrl->func_tbl->
+				camera_flash_query_current(
+				flash_ctrl, flash_query);
+		else {
+			flash_query->max_avail_curr = 0;
+			for (i = 0; i < flash_ctrl->flash_num_sources; i++) {
+				flash_query->max_avail_curr +=
+					flash_ctrl->flash_op_current[i];
+			}
+			rc = 0;
+			CDBG("%s: max_avail_curr: %d\n", __func__,
+				flash_query->max_avail_curr);
+		}
+		break;
+	default:
+		rc = -EFAULT;
+		break;
+	}
+
+	CDBG("Exit %s type %d\n", __func__, flash_query->query_type);
 
 	return rc;
 }
@@ -919,8 +1033,11 @@ static long msm_flash_subdev_ioctl(struct v4l2_subdev *sd,
 			pr_err("fctrl->func_tbl NULL\n");
 			return -EINVAL;
 		} else {
-			return fctrl->func_tbl->camera_flash_release(fctrl);
+			fctrl->func_tbl->camera_flash_release(fctrl);
+			return msm_flash_prepare(fctrl);
 		}
+	case VIDIOC_MSM_FLASH_QUERY_DATA:
+		return msm_flash_query_data(fctrl, argp);
 	default:
 		pr_err_ratelimited("invalid cmd %d\n", cmd);
 		return -ENOIOCTLCMD;
@@ -1491,6 +1608,7 @@ static struct msm_flash_table msm_pmic_flash_table = {
 		.camera_flash_off = msm_flash_off,
 		.camera_flash_low = msm_flash_low,
 		.camera_flash_high = msm_flash_high,
+		.camera_flash_query_current = msm_flash_query_current,
 	},
 };
 

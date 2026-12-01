@@ -255,6 +255,7 @@ struct qpnp_flash_led {
 	struct mutex			flash_led_lock;
 	struct dentry			*dbgfs_root;
 	int				num_leds;
+	int				switch_idx;
 	u16				base;
 	u16				current_addr;
 	u16				current2_addr;
@@ -1339,16 +1340,14 @@ static void qpnp_flash_led_work(struct work_struct *work)
 		}
 	}
 
-	if (led->flash_node[led->num_leds - 1].id == FLASH_LED_SWITCH &&
-					flash_node->id != FLASH_LED_SWITCH) {
-		led->flash_node[led->num_leds - 1].trigger |=
-						(0x80 >> flash_node->id);
+	if (led->switch_idx >= 0 && flash_node->id != FLASH_LED_SWITCH) {
+		struct flash_node_data *sw = &led->flash_node[led->switch_idx];
+
+		sw->trigger |= (0x80 >> flash_node->id);
 		if (flash_node->id == FLASH_LED_0)
-			led->flash_node[led->num_leds - 1].prgm_current =
-						flash_node->prgm_current;
+			sw->prgm_current = flash_node->prgm_current;
 		else if (flash_node->id == FLASH_LED_1)
-			led->flash_node[led->num_leds - 1].prgm_current2 =
-						flash_node->prgm_current;
+			sw->prgm_current2 = flash_node->prgm_current;
 	}
 
 	if (flash_node->type == TORCH) {
@@ -1748,9 +1747,8 @@ static void qpnp_flash_led_work(struct work_struct *work)
 	return;
 
 turn_off:
-	if (led->flash_node[led->num_leds - 1].id == FLASH_LED_SWITCH &&
-					flash_node->id != FLASH_LED_SWITCH)
-		led->flash_node[led->num_leds - 1].trigger &=
+	if (led->switch_idx >= 0 && flash_node->id != FLASH_LED_SWITCH)
+		led->flash_node[led->switch_idx].trigger &=
 						~(0x80 >> flash_node->id);
 	if (flash_node->type == TORCH) {
 		/*
@@ -1844,15 +1842,15 @@ static void qpnp_flash_led_brightness_set(struct led_classdev *led_cdev,
 		value = flash_node->cdev.max_brightness;
 
 	flash_node->cdev.brightness = value;
-	if (led->flash_node[led->num_leds - 1].id ==
-						FLASH_LED_SWITCH) {
-		if (flash_node->type == TORCH)
-			led->flash_node[led->num_leds - 1].type = TORCH;
-		else if (flash_node->type == FLASH)
-			led->flash_node[led->num_leds - 1].type = FLASH;
+	if (led->switch_idx >= 0) {
+		struct flash_node_data *sw = &led->flash_node[led->switch_idx];
 
-		led->flash_node[led->num_leds - 1].max_current
-						= flash_node->max_current;
+		if (flash_node->type == TORCH)
+			sw->type = TORCH;
+		else if (flash_node->type == FLASH)
+			sw->type = FLASH;
+
+		sw->max_current = flash_node->max_current;
 
 		if (flash_node->id == FLASH_LED_0 ||
 					 flash_node->id == FLASH_LED_1) {
@@ -2458,6 +2456,7 @@ static int qpnp_flash_led_probe(struct platform_device *pdev)
 	if (!led)
 		return -ENOMEM;
 
+	led->switch_idx = -1;
 	led->regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!led->regmap) {
 		dev_err(&pdev->dev, "Couldn't get parent's regmap\n");
@@ -2576,6 +2575,9 @@ static int qpnp_flash_led_probe(struct platform_device *pdev)
 				"Failed to parse config for each LED\n");
 			goto error_led_register;
 		}
+
+		if (led->flash_node[i].id == FLASH_LED_SWITCH)
+			led->switch_idx = i;
 
 		if (led->flash_node[i].num_regulators) {
 			rc = flash_regulator_parse_dt(led, &led->flash_node[i]);
