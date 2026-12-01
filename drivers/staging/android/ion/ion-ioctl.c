@@ -35,18 +35,34 @@ int ion_flush_buffer_fd(int fd, enum dma_data_direction dir)
 		return -EINVAL;
 	}
 
-	dev = buffer->dev->dev.this_device;
-
-	for_each_sg(buffer->sg_table->sgl, sg, buffer->sg_table->nents, i) {
-		if (dir == DMA_TO_DEVICE)
-			dma_sync_sg_for_device(dev, sg, 1, dir);
-		else if (dir == DMA_FROM_DEVICE)
-			dma_sync_sg_for_cpu(dev, sg, 1, dir);
-		else {
-			dma_sync_sg_for_cpu(dev, sg, 1, dir);
-			dma_sync_sg_for_device(dev, sg, 1, dir);
-		}
+	if (!(buffer->flags & ION_FLAG_CACHED)) {
+		dma_buf_put(dmabuf);
+		return 0;
 	}
+
+	dev = (buffer->heap && buffer->heap->priv) ?
+		(struct device *)buffer->heap->priv :
+		buffer->dev->dev.this_device;
+
+	mutex_lock(&buffer->lock);
+	for_each_sg(buffer->sg_table->sgl, sg, buffer->sg_table->nents, i) {
+		if (!sg_dma_address(sg))
+			sg_dma_address(sg) = sg_phys(sg);
+		if (!sg_dma_len(sg))
+			sg_dma_len(sg) = sg->length;
+	}
+
+	if (dir == DMA_TO_DEVICE)
+		dma_sync_sg_for_device(dev, buffer->sg_table->sgl,
+				       buffer->sg_table->nents, dir);
+	else if (dir == DMA_FROM_DEVICE)
+		dma_sync_sg_for_cpu(dev, buffer->sg_table->sgl,
+				    buffer->sg_table->nents, dir);
+	else
+		dma_sync_sg_for_device(dev, buffer->sg_table->sgl,
+				       buffer->sg_table->nents,
+				       DMA_BIDIRECTIONAL);
+	mutex_unlock(&buffer->lock);
 
 	dma_buf_put(dmabuf);
 	return 0;
