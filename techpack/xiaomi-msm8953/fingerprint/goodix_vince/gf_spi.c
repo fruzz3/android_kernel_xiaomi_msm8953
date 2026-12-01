@@ -316,12 +316,16 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		break;
 	case GF_IOC_ENABLE_GPIO:
 		pr_info("%s GF_IOC_ENABLE_GPIO. \n", __func__);
-		driver_init_partial(gf_dev);
+		if (gf_dev->irq <= 0)
+			retval = driver_init_partial(gf_dev);
 		break;
 	case GF_IOC_RELEASE_GPIO:
 		pr_info("%s GF_IOC_RELEASE_GPIO. \n", __func__);
 		gf_disable_irq(gf_dev);
-		devm_free_irq(&gf_dev->spi->dev, gf_dev->irq, gf_dev);
+		if (gf_dev->irq > 0) {
+			devm_free_irq(&gf_dev->spi->dev, gf_dev->irq, gf_dev);
+			gf_dev->irq = 0;
+		}
 		vince_gf_cleanup(gf_dev);
 		break;
 	case GF_IOC_INPUT_KEY_EVENT:
@@ -585,13 +589,22 @@ static int gf_open(struct inode *inode, struct file *filp)
 	}
 
 	if (status == 0) {
-		if (status == 0) {
-			gf_dev->users++;
-			filp->private_data = gf_dev;
-			nonseekable_open(inode, filp);
-			pr_info("Succeed to open device. irq = %d\n", gf_dev->irq);
-			gf_dev->device_available = 1;
+		gf_dev->users++;
+		filp->private_data = gf_dev;
+		nonseekable_open(inode, filp);
+		if (gf_dev->users == 1 && gf_dev->irq <= 0) {
+			status = driver_init_partial(gf_dev);
+			if (status) {
+				gf_dev->users--;
+				filp->private_data = NULL;
+				mutex_unlock(&device_list_lock);
+				return status;
+			}
 		}
+		if (gf_dev->irq > 0)
+			gf_enable_irq(gf_dev);
+		pr_info("Succeed to open device. irq = %d\n", gf_dev->irq);
+		gf_dev->device_available = 1;
 	} else {
 		pr_info("No device for minor %d\n", iminor(inode));
 	}
@@ -623,12 +636,14 @@ static int gf_release(struct inode *inode, struct file *filp)
 	/*last close?? */
 	gf_dev->users--;
 	if (!gf_dev->users) {
-
-
 		pr_info("disble_irq. irq = %d\n", gf_dev->irq);
 		gf_disable_irq(gf_dev);
 
-		devm_free_irq(&gf_dev->spi->dev, gf_dev->irq, gf_dev);
+		if (gf_dev->irq > 0) {
+			devm_free_irq(&gf_dev->spi->dev, gf_dev->irq, gf_dev);
+			gf_dev->irq = 0;
+		}
+		vince_gf_cleanup(gf_dev);
 		gf_dev->device_available = 0;
 		vince_gf_power_off(gf_dev);
 	}
@@ -761,7 +776,7 @@ static int driver_init_partial(struct gf_dev *gf_dev)
 error:
 
 	vince_gf_cleanup(gf_dev);
-
+	gf_dev->irq = 0;
 	gf_dev->device_available = 0;
 
 	return -EPERM;
@@ -795,6 +810,7 @@ static int gf_probe(struct platform_device *pdev)
 	gf_dev->irq_gpio = -EINVAL;
 	gf_dev->reset_gpio = -EINVAL;
 	gf_dev->pwr_gpio = -EINVAL;
+	gf_dev->irq = 0;
 	gf_dev->device_available = 0;
 	gf_dev->fb_black = 0;
 	gf_dev->irq_enabled = 0;

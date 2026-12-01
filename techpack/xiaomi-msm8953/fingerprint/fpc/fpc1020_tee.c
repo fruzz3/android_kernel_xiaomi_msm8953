@@ -415,15 +415,27 @@ static ssize_t compatible_all_set(struct device *dev,
 	}
 	} else if (!strncmp(buf, "disable", strlen("disable")) && fpc1020->compatible_enabled != 0) {
 		if (gpio_is_valid(fpc1020->irq_gpio)) {
+			int irq = gpio_to_irq(fpc1020->irq_gpio);
+
+			if (irq > 0) {
+				disable_irq_wake(irq);
+				devm_free_irq(dev, irq, fpc1020);
+			}
 			devm_gpio_free(dev, fpc1020->irq_gpio);
+			fpc1020->irq_gpio = -EINVAL;
 			pr_info("remove irq_gpio success\n");
 		}
 		if (gpio_is_valid(fpc1020->rst_gpio)) {
 			devm_gpio_free(dev, fpc1020->rst_gpio);
+			fpc1020->rst_gpio = -EINVAL;
 			pr_info("remove rst_gpio success\n");
 		}
-		devm_free_irq(dev, gpio_to_irq(fpc1020->irq_gpio), fpc1020);
+		if (!IS_ERR_OR_NULL(fpc1020->fingerprint_pinctrl)) {
+			devm_pinctrl_put(fpc1020->fingerprint_pinctrl);
+			fpc1020->fingerprint_pinctrl = NULL;
+		}
 		fpc1020->compatible_enabled = 0;
+		return count;
 	}
 	hw_reset(fpc1020);
 	return count;

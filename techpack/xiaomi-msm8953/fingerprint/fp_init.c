@@ -57,7 +57,8 @@ static int __init xiaomi_msm8953_fingerprint_init(void)
 #endif
 	
 	if (mach == XIAOMI_MSM8953_MACH_VINCE ||
-		mach == XIAOMI_MSM8953_MACH_MIDO)
+		mach == XIAOMI_MSM8953_MACH_MIDO ||
+		mach == XIAOMI_MSM8953_MACH_SAKURA)
 		xiaomi_msm8953_fingerprint_fpc_mido_init();
 	
 	if (mach == XIAOMI_MSM8953_MACH_ROSY)
@@ -69,7 +70,8 @@ static int __init xiaomi_msm8953_fingerprint_init(void)
 	if (mach == XIAOMI_MSM8953_MACH_ROSY)
 		xiaomi_msm8953_fingerprint_goodix_rosy_init();
 	
-	if (mach == XIAOMI_MSM8953_MACH_VINCE)
+	if (mach == XIAOMI_MSM8953_MACH_VINCE ||
+		mach == XIAOMI_MSM8953_MACH_SAKURA)
 		xiaomi_msm8953_fingerprint_goodix_vince_init();
 
 	return 0;

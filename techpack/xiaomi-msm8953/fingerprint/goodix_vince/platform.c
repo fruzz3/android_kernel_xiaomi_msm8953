@@ -92,13 +92,19 @@ int vince_gf_parse_dts(struct gf_dev *gf_dev)
 
 #ifdef ENABLE_PINCTRL
 	gf_dev->fingerprint_pinctrl = devm_pinctrl_get(&gf_dev->spi->dev);
+	if (IS_ERR(gf_dev->fingerprint_pinctrl)) {
+		rc = PTR_ERR(gf_dev->fingerprint_pinctrl);
+		gf_dev->fingerprint_pinctrl = NULL;
+		pr_err("failed to get pinctrl, rc=%d\n", rc);
+		return rc;
+	}
 	for (i = 0; i < ARRAY_SIZE(gf_dev->pinctrl_state); i++) {
 		const char *n = pctl_names[i];
 		struct pinctrl_state *state =
 			pinctrl_lookup_state(gf_dev->fingerprint_pinctrl, n);
 		if (IS_ERR(state)) {
 			pr_err("cannot find '%s'\n", n);
-			rc = -EINVAL;
+			return -EINVAL;
 		}
 		pr_info("found pin control %s\n", n);
 		gf_dev->pinctrl_state[i] = state;
@@ -126,14 +132,14 @@ void vince_gf_cleanup(struct gf_dev *gf_dev)
 	gf_dbg("[info]  enter%s\n", __func__);
 
 	if (gpio_is_valid(gf_dev->irq_gpio)) {
-
 		devm_gpio_free(&gf_dev->spi->dev, gf_dev->irq_gpio);
+		gf_dev->irq_gpio = -EINVAL;
 		gf_dbg("remove irq_gpio success\n");
 	}
 
 	if (gpio_is_valid(gf_dev->reset_gpio)) {
-
 		devm_gpio_free(&gf_dev->spi->dev, gf_dev->reset_gpio);
+		gf_dev->reset_gpio = -EINVAL;
 		gf_dbg("remove reset_gpio success\n");
 	}
 
